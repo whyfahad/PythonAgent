@@ -145,8 +145,13 @@ async def coordinator_agent(websocket: WebSocket):
                 generated_answer = ""
                 try:
                     top_concepts = [item["concept"] for item in final_ranked[:3]]  # Top 3 concepts
+                    prompt = f"Give a one-word answer using the most relevant concept from this list: {', '.join(top_concepts)}"
+
                     async with websockets.connect(RESPONSE_GENERATION_URI) as response_ws:
-                        await response_ws.send(json.dumps({"concepts": top_concepts}))
+                        await response_ws.send(json.dumps({
+                            "prompt": prompt,
+                            "concepts": top_concepts  # Still send the list if needed for fallback
+                        }))
                         response_data = await response_ws.recv()
                         response_obj = json.loads(response_data)
                         generated_answer = response_obj.get("generated_answer", "")

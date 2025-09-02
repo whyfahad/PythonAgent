@@ -2,18 +2,20 @@ from threading import Thread
 import subprocess
 import time
 import sys
+
 # List of all agents to launch
 AGENT_SCRIPTS = [
-    #"concept_agent.py",
-    "similarity_agent.py",
+    "planner_agent.py",        # NEW: publish task_plan
+           # UNCOMMENT: needed for concept_extracted
+    #"similarity_agent.py",
     "relation_agent.py",
-    "goal_agent.py",
-    "contradiction_agent.py",
-    "critic_agent.py",
+    # "goal_agent.py",          # keep if available
+    # "contradiction_agent.py", # keep if available
+    # "critic_agent.py",        # keep if available
     "debater_agent.py",
-    "verifier_agent.py",
-    "response_agent.py",
-    "coordinator_agent.py"
+    #"verifier_agent.py",
+    "coordinator_agent.py",
+    "llm_agent.py"
 ]
 
 def launch_agent(script):

@@ -1,110 +1,82 @@
-import redis
+# goal_agent.py — skip MCQ tasks; clean logs
+
 import json
-import re
-import torch
-from transformers import pipeline, AutoTokenizer, AutoModelForSeq2SeqLM
+import redis
 
-# Redis config
-r = redis.Redis(host='localhost', port=6379, db=0)
-channel_subscribe = "similarity_scored"
-channel_publish = "goal_predicted"
+r = redis.Redis(host='localhost', port=6379, db=0, decode_responses=True)
 
-# Use a lightweight model for now
-model_name = "google/flan-t5-base"
+IN_CH = "concept_extracted"
+OUT_CH = "goal_predicted"
+USER_IN = "user_input"
+TASK_CH = "task_plan"
 
-tokenizer = AutoTokenizer.from_pretrained(model_name)
-model = AutoModelForSeq2SeqLM.from_pretrained(model_name)
+planner_active = {"goal_prediction": True}
+last_task_type = ""
 
-goal_generator = pipeline(
-    "text2text-generation",
-    model=model,
-    tokenizer=tokenizer,
-    max_length=32,
-    do_sample=False,
-    device=-1  # Run on CPU
-)
+def _parse_task(payload):
+    if isinstance(payload, dict):
+        return (payload.get("task_type") or "").lower()
+    return ""
 
-# Heuristics
-DISCARD_KEYWORDS = ["something", "get a job", "be a good friend", "do something"]
-MIN_GOAL_LEN = 6
-RULE_BASED_GOALS = {
-    "thirsty": "to drink water",
-    "hungry": "to eat food",
-    "tired": "to rest or sleep",
-    "angry": "to calm down",
-    "confused": "to understand something",
-    "lost": "to find direction or help"
-}
+def _simple_goal_stub(label: str) -> str:
+    # very light stub; real impl could call an LLM if you like
+    if any(k in label for k in ["win","pass","solve","answer"]): return "to succeed"
+    if any(k in label for k in ["study","learn","revise"]): return "to learn"
+    if any(k in label for k in ["eat","hungry","food"]): return "to eat"
+    return ""
 
-def is_valid_goal(goal: str) -> bool:
-    goal_lower = goal.lower()
-    if any(kw in goal_lower for kw in DISCARD_KEYWORDS):
-        return False
-    if len(goal.strip()) < MIN_GOAL_LEN:
-        return False
-    if re.match(r"^(to\s)?(be|get|do|have)$", goal_lower):
-        return False
-    return True
+def run():
+    global last_task_type
+    pub = r.pubsub(ignore_subscribe_messages=True)
+    pub.subscribe(IN_CH, USER_IN, TASK_CH)
+    print(f"[GoalAgent] subscribed: {IN_CH}, {USER_IN}, {TASK_CH}")
 
-def predict_goals(concept_data):
-    result = []
-
-    for item in concept_data:
-        concept = item["concept"]
-        prompt = f"What is the most likely goal of someone who is '{concept}'?"
-        fallback_prompt = f"What would someone who is '{concept}' most likely want to do?"
-        final_output = ""
-        source = "LLM"
-
+    for msg in pub.listen():
         try:
-            output = goal_generator(prompt)[0]["generated_text"].strip()
-            if is_valid_goal(output):
-                final_output = output
-            else:
-                fallback_output = goal_generator(fallback_prompt)[0]["generated_text"].strip()
-                if is_valid_goal(fallback_output):
-                    final_output = fallback_output
-        except Exception as e:
-            print(f"[GoalAgent]  Pipeline error for '{concept}': {e}")
+            ch = msg.get("channel")
+            data = msg.get("data")
+            if isinstance(ch, bytes): ch = ch.decode()
+            if isinstance(data, bytes): data = data.decode()
 
-        if not final_output and concept.lower() in RULE_BASED_GOALS:
-            final_output = RULE_BASED_GOALS[concept.lower()]
-            source = "Rule-based"
+            if ch == TASK_CH:
+                try:
+                    plan = json.loads(data)
+                    planner_active["goal_prediction"] = ("goal_prediction" in plan.get("planned_agents", [])) if plan.get("planned_agents") else True
+                except Exception:
+                    pass
+                continue
 
-        result.append({
-            "concept": concept,
-            "goal": final_output or "",
-            "source": source if final_output else "None"
-        })
+            if ch == USER_IN:
+                try:
+                    payload = json.loads(data) if data and data.strip().startswith("{") else data
+                except Exception:
+                    payload = data
+                last_task_type = _parse_task(payload)
+                continue
 
-    return result
+            if ch != IN_CH:
+                continue
 
-def run_goal_agent():
-    pubsub = r.pubsub()
-    pubsub.subscribe(channel_subscribe)
-    print(f"[GoalAgent]  Subscribed to '{channel_subscribe}'")
+            if not planner_active.get("goal_prediction", True):
+                continue
+            if last_task_type == "logiqa_mcq":
+                # skip to reduce noise
+                continue
 
-    for message in pubsub.listen():
-        if message['type'] != 'message':
-            continue
+            payload = json.loads(data)
+            items = payload.get("concepts", [])
+            out = []
+            for it in items:
+                label = it.get("concept") if isinstance(it, dict) else it
+                cid = it.get("concept_id", label) if isinstance(it, dict) else label
+                goal = _simple_goal_stub(label)  # placeholder
+                out.append({"concept": label, "concept_id": cid, "goal": goal})
 
-        try:
-            data = json.loads(message['data'].decode())
-            print("[GoalAgent]  Received Input Concepts:")
-            for item in data:
-                print(f" - {item['concept']}")
-
-            goal_results = predict_goals(data)
-
-            print("[GoalAgent]  Publishing Inferred Goals...")
-            for res in goal_results:
-                print(f" - {res['concept']}: {res['goal']} (source: {res['source']})")
-
-            r.publish(channel_publish, json.dumps(goal_results))
-            print("[GoalAgent]  Published to", channel_publish)
+            r.publish(OUT_CH, json.dumps(out))
+            print(f"[GoalAgent] publish → {OUT_CH} | items={len(out)}")
 
         except Exception as e:
-            print(f"[GoalAgent]  Error: {e}")
+            print("[GoalAgent] error:", e)
 
 if __name__ == "__main__":
-    run_goal_agent()
+    run()
