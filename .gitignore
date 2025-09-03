@@ -12,6 +12,8 @@ __pycache__/
 venv/
 env/
 sonar_env/
+*/lcm_env_310/
+*/lcm_env_311/
 
 # -------------------
 # Distribution / packaging
@@ -46,6 +48,8 @@ Thumbs.db
 # Logs
 # -------------------
 *.log
+multi_agent_system/planner_logs/
+multi_agent_system/offload/
 
 # -------------------
 # PyInstaller
@@ -59,3 +63,29 @@ Thumbs.db
 *.lib
 *.so
 *.pyd
+
+# -------------------
+# Model checkpoints & large training outputs
+# -------------------
+multi_agent_system/checkpoints/
+multi_agent_system/mistral_lora_logiqa_bf16/
+
+# -------------------
+# Data files (optional: ignore huge dataset files if not needed in repo)
+# -------------------
+*.jsonl
+*.csv
+*.tsv
+*.run
+
+
+# Datasets / large files
+multi_agent_system/LogiQA2.0/logiqa/DATA/
+multi_agent_system/evaluation_results.csv
+*.jsonl
+*.csv
+*.tsv
+*.run
+
+# SentencePiece test assets that caused add errors
+multi_agent_system/large_concept_model/large_concept_model/fairseq2/native/third-party/sentencepiece/python/test/
